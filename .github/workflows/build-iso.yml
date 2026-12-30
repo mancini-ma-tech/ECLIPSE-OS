@@ -102,11 +102,7 @@ jobs:
       - name: Check installed accounts on the powered-off VM
         run: |
           sudo apt-get install -y --no-install-recommends libguestfs-tools linux-image-generic
-          if [ "${{ needs.build.result }}" = success ]; then
-            bash scripts/check-installed.sh
-          else
-            bash scripts/check-installed.sh
-          fi
+          bash scripts/check-installed.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
