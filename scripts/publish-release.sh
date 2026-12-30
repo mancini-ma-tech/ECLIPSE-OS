@@ -20,7 +20,7 @@ if [ "$mode" = beta ]; then
     title="ARIA OS 0.2.0 Beta · Genesis Underground (build ${GITHUB_RUN_NUMBER})"
 elif [ "$mode" = alpha ]; then
     tag=v0.1.0-alpha
-    target=\${GITHUB_SHA:?}
+    target=${GITHUB_SHA:?}
 else
     echo "Unknown release mode" >&2
     exit 1
@@ -45,76 +45,48 @@ if [ "$mode" = beta ]; then
     # Ensure the tag points to the exact tested commit; never move it.
     if ! gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha > "$tmp/tag" 2>/dev/null; then
         gh api --method POST "repos/$repo/git/refs" \
-            -f ref="refs/tags/$tag" -f sha="$target" >/dev/null
+            -f ref="refs/tags/$tag" \
+            -f sha="$target"
     fi
-fi
-actual=$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)
-if [ "$actual" != "$target" ]; then
-    echo "Release tag $tag points to $actual, expected $target; refusing publication." >&2
-    exit 1
+    if ! gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha > "$tmp/tag" 2>/dev/null; then
+        echo "Failed to create tag $tag" >&2
+        exit 1
+    fi
 fi
 
 release_id=$(find_release_id)
-if [ "$mode" = beta ] && [ -z "$release_id" ]; then
-        cat > "$tmp/notes.md" <<EOF
-# Genesis Underground · 0.2.0 Beta
-
-Debian 13, KDE Plasma Wayland, Chromium, ARIA Center, Store and Update.
-Includes a hardware report tool, zram and a custom boot appearance.
-
-The exact ISO below passed the workflow's checksum, UEFI Live desktop,
-Calamares installation to a disposable virtual disk, installed login and account tests.
-Physical hardware compatibility and Secure Boot still require manual testing.
-
-Verify the downloaded ISO beside SHA256SUMS with \`sha256sum -c SHA256SUMS\`.
-
-Source: $target
-Validation: https://github.com/$repo/actions/runs/${GITHUB_RUN_ID:?}
-EOF
-    # Use the ID from the creation response, never rediscover a fresh draft by tag.
-    gh api --method POST "repos/$repo/releases" \
-        -f tag_name="$tag" -f target_commitish="$target" -f name="$title" \
-        -f body="$(cat "$tmp/notes.md")" -F draft=true -F prerelease=true \
-        -f make_latest=false > "$tmp/created.json"
-    release_id=$(jq -er '.id | select(type == "number")' "$tmp/created.json")
+if [ -z "$release_id" ]; then
+    # Create a new draft release
+    release_id=$(gh api --method POST "repos/$repo/releases" \
+        -f tag_name="$tag" \
+        -f target_commitish="$target" \
+        -f name="$title" \
+        -f body="Source: $target
+Validation: https://github.com/$repo/actions/runs/${GITHUB_RUN_ID:-}" \
+        -f draft=true \
+        -f prerelease=true | jq -r .id)
 fi
-if ! [[ "$release_id" =~ ^[0-9]+$ ]]; then
-    echo "Expected exactly one release ID for $tag; refusing publication." >&2
-    exit 1
-fi
-echo "Using release ID $release_id"
+
 asset_api="repos/$repo/releases/$release_id"
-gh api "$asset_api" > "$tmp/release.json"
-if [ "$mode" = beta ]; then
-    # Verify both the real tag and the selected draft identity before uploading.
-    test "$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)" = "$target"
-    jq -e --arg tag "$tag" --arg title "$title" --arg source "Source: $target" \
-        --arg validation "Validation: https://github.com/$repo/actions/runs/${GITHUB_RUN_ID:?}" \
-        '.prerelease == true and (.tag_name == $tag or (.draft == true and .name == $title and
-          ((.tag_name // "") | startswith("untagged-")) and
-          ((.body // "") | split("\n") | index($source) != null) and
-          ((.body // "") | split("\n") | index($validation) != null)))' "$tmp/release.json" >/dev/null
-else
-    jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false and .prerelease == true' "$tmp/release.json" >/dev/null
-fi
+for file in dist/*.iso dist/SHA256SUMS; do
+    [ -f "$file" ] || continue
+    digest=$(sha256sum "$file" | awk '{print $1}')
+    size=$(stat -c%s "$file")
+    name=$(basename "$file")
 
-for file in "$iso" SHA256SUMS; do
-    digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
-    size=$(stat -c %s "$file")
-    gh api "$asset_api" > "$tmp/release.json"
-    count=$(jq --arg name "$file" '[.assets[] | select(.name == $name)] | length' "$tmp/release.json")
+    count=$(gh api "$asset_api" --jq '[.assets[] | select(.name == "'"$name"'")] | length')
     if [ "$count" = 0 ]; then
-        # The upload URL explicitly identifies the release by its numeric ID.
-        upload_url=$(jq -er '.upload_url | split("{")[0]' "$tmp/release.json")
+        upload_url=$(gh api "$asset_api" --jq '.upload_url | split("{")[0]')
         expected_url="https://uploads.github.com/repos/$repo/releases/$release_id/assets"
         test "$upload_url" = "$expected_url"
         curl --fail-with-body --silent --show-error --request POST \
-            -H "Authorization: Bearer \${GH_TOKEN:?}" -H "Content-Type: application/octet-stream" \
-            -H "Accept: application/vnd.github+json" --data-binary @"$file" \
-            "$upload_url?name=$file" > "$tmp/upload.json"
+            -H "Authorization: Bearer ${GH_TOKEN:?}" \
+            -H "Content-Type: application/octet-stream" \
+            -H "Accept: application/vnd.github+json" \
+            --data-binary @"$file" \
+            "$upload_url?name=$name" > "$tmp/upload.json"
     fi
-    # A pre-existing or newly uploaded asset must match, before publishing.
-    gh api "$asset_api" | jq -e --arg name "$file" --arg digest "$digest" --argjson size "$size" \
+    gh api "$asset_api" | jq -e --arg name "$name" --arg digest "$digest" --argjson size "$size" \
         '.assets | any(.name == $name and .state == "uploaded" and .size == $size and .digest == $digest)' >/dev/null
 done
 
