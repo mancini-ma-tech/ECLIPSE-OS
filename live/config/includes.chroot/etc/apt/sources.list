@@ -1,0 +1,11 @@
+# ARIA OS - Project Genesis
+# Debian 13 Trixie
+
+deb https://deb.debian.org/debian trixie main contrib non-free non-free-firmware
+deb https://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
+deb https://security.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
+
+# ARIA OS signed repository (native updates)
+# Activate after the production APT repository URL and public key are confirmed.
+# See Documentation/APT-REPOSITORY.md for publication gates.
+# deb [signed-by=/etc/apt/trusted.gpg.d/aria-archive-keyring.gpg] https://mancini-ma-tech.github.io/ARIA-OS/apt/ ./

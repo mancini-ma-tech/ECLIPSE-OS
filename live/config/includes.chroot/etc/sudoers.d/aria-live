@@ -1,0 +1,5 @@
+# ARIA OS — Live user sudo restrictions
+# The temporary Live user "aria" can only run the installer without a password.
+# All other administrative actions require explicit authentication.
+aria ALL=(ALL) NOPASSWD: /usr/bin/calamares, /usr/bin/calamares-install-debian
+aria ALL=(ALL) PASSWD: /usr/bin/apt-get, /usr/bin/apt, /usr/bin/dpkg
